@@ -31,3 +31,62 @@
 .time-zone{display:block;font-size:10px;font-weight:400;line-height:1.45;color:var(--muted);margin-top:3px;white-space:normal}.focus-clock{display:inline-block;margin-right:18px}.entry time{min-width:0}
 
 .entry-actions{display:flex;align-items:center;gap:2px;flex:none}.entry-heading .entry-actions .guide-add,.entry-heading .reference-button{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;min-width:34px;min-height:34px;padding:0;border:0;border-radius:6px;background:transparent;font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif;font-size:17px;line-height:1}.entry-actions button:hover{background:var(--soft)}.reference-dialog{width:min(760px,calc(100vw - 20px));max-width:calc(100vw - 20px);max-height:calc(100dvh - 24px);overflow:auto;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:14px}.reference-dialog::backdrop{background:#24152dbb}.reference-head{display:flex;align-items:center;justify-content:space-between;gap:10px}.reference-head strong{min-width:0;overflow-wrap:anywhere}.reference-dialog button{border:1px solid var(--line);border-radius:8px;background:var(--soft);color:var(--brand);padding:7px 10px;min-height:40px}.reference-head button{font-size:22px;flex:none}.reference-stage{display:flex;align-items:center;justify-content:center;height:min(62dvh,580px);margin-top:12px;border-radius:10px;background:var(--soft);touch-action:pan-y pinch-zoom}.reference-stage img{display:block;width:100%;height:100%;object-fit:contain}.reference-stage p{padding:18px;color:var(--muted);font-size:13px}.reference-controls{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px}.reference-controls span{font-size:12px}.reference-dialog button:disabled{opacity:.45}.reference-dialog #reference-status{min-height:18px;margin-bottom:0}@media(max-width:700px){.entry-heading .entry-actions .guide-add,.entry-heading .reference-button{font-size:16px}.reference-dialog{padding:12px}.reference-dialog button{min-height:44px}.reference-stage{height:55dvh}}
+
+#days .day-current .entry-heading .entry-actions button {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px;
+  padding:0 3px; height:20px; min-height:0; width:auto; min-width:0; flex:0 0 auto;
+  border:0; border-radius:5px; background:transparent; color:var(--brand,#7148a1);
+  font-family:inherit; font-size:11px; font-weight:600;
+  line-height:1; white-space:nowrap; cursor:pointer;
+}
+#days .day-current .entry-heading .entry-actions button:hover {background:var(--soft,#f3edf9)}
+#days .entry-actions svg {
+  width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.7;
+  stroke-linecap:round; stroke-linejoin:round;
+}
+.itinerary-photo-strip {display:flex; gap:6px; margin:4px 0 1px; max-width:100%; overflow-x:auto}
+.itinerary-photo-strip[hidden] {display:none}
+.itinerary-photo-strip button {
+  flex:0 0 62px; height:62px; display:grid; place-items:center; overflow:hidden;
+  padding:0; border:0; border-radius:8px; color:var(--brand,#7148a1);
+  background:var(--soft,#f3edf9); font-size:15px; font-weight:700; cursor:pointer;
+}
+.itinerary-photo-strip button:focus-visible {outline:2px solid currentColor; outline-offset:-3px}
+.itinerary-photo-strip img {display:block; width:100%; height:100%; object-fit:cover}
+.itinerary-photo-strip img:not([src]) {visibility:hidden}
+html:has(.itinerary-photo-viewer[open]) {overflow:hidden}
+.itinerary-photo-viewer {
+  position:fixed; inset:0; box-sizing:border-box; width:100%; height:100%; max-width:none;
+  max-height:none; margin:0; padding:0; border:0; background:#151019; color:white; overflow:hidden;
+}
+.itinerary-photo-viewer[open] {display:grid;grid-template-rows:auto minmax(0,1fr)}
+.itinerary-photo-viewer::backdrop {background:#151019}
+.photo-viewer-bar {
+  display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
+  padding:max(4px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 4px;
+}
+.photo-viewer-bar span {grid-column:2;font-variant-numeric:tabular-nums;font-size:14px}
+.itinerary-photo-viewer button {
+  width:44px;height:44px;border:0;border-radius:50%;cursor:pointer;
+  color:white;background:#302735;font-size:28px;line-height:1;
+}
+.photo-viewer-bar button {justify-self:end}
+.photo-viewer-stage {
+  position:relative; display:grid; grid-template: minmax(0,1fr) / minmax(0,1fr); place-items:center; touch-action:none;
+  overflow:hidden; min-width:0; min-height:0; user-select:none;
+}
+.photo-viewer-stage img {grid-area:1/1; display:block; max-width:100%; max-height:100%; object-fit:contain}
+.photo-viewer-stage button {position:absolute; top:50%; transform:translateY(-50%)}
+.photo-viewer-stage button:disabled {visibility:hidden}
+.photo-viewer-stage button:first-of-type {left:max(8px,env(safe-area-inset-left))}
+.photo-viewer-stage button:last-of-type {right:max(8px,env(safe-area-inset-right))}
+@media(pointer:coarse){.photo-viewer-stage button{opacity:.8}}
+@media(max-width:700px) {
+  #days .entry[data-event] {grid-template-columns:minmax(0,1fr) auto;gap:5px 8px}
+  #days .entry[data-event]>div:first-of-type,#days .entry[data-event] .entry-heading {display:contents}
+  #days .entry[data-event]>time {grid-area:1/1;align-self:center}
+  #days .entry[data-event] .entry-actions {grid-area:1/2;justify-self:end;align-self:center}
+  #days .entry[data-event] .entry-heading>h3 {grid-area:2/1/3/-1}
+  #days .entry[data-event]>div>:not(.entry-heading) {grid-column:1/-1;min-width:0}
+  #days .entry[data-event] .guide-links:empty {display:none}
+}

@@ -1,3 +1,184 @@
+const itineraryPhotoIcons = {
+  book: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v15M12 6C9 3 5 3 2 4v15c4-1 7-1 10 2 3-3 6-3 10-2V4c-3-1-7-1-10 2Z"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="4"/></svg>'
+};
+
+function createItineraryPhotoGallery(root, rowsFor, manageSelector) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'itinerary-photo-viewer';
+  dialog.setAttribute('aria-label', '参考照片');
+  dialog.innerHTML = `<div class="photo-viewer-bar"><span aria-live="polite"></span><button type="button" aria-label="关闭照片" autofocus>×</button></div>
+    <div class="photo-viewer-stage"><img alt="拍照参考图" draggable="false">
+    <button type="button" aria-label="上一张">‹</button><button type="button" aria-label="下一张">›</button></div>`;
+  document.body.append(dialog);
+  const stage = dialog.querySelector('.photo-viewer-stage');
+  const image = stage.querySelector('img');
+  const counter = dialog.querySelector('span');
+  const [close, prev, next] = dialog.querySelectorAll('button');
+  const cache = new Map();
+  const strips = new WeakMap();
+  const pending = new WeakMap();
+  let photos = [], index = 0, opener, key;
+  let scale = 1, x = 0, y = 0, gesture;
+
+  async function loadThumbnail(img, row) {
+    let thumbnail = cache.get(row.id);
+    if (thumbnail?.source !== row.photo) {
+      const result = (async () => {
+        const source = new Image();
+        source.src = row.photo;
+        await source.decode();
+        const edge = Math.min(source.naturalWidth, source.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = Math.min(160, edge);
+        canvas.getContext('2d').drawImage(source, (source.naturalWidth-edge)/2,
+          (source.naturalHeight-edge)/2, edge, edge, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg', .72);
+      })();
+      thumbnail = {source: row.photo, result};
+      cache.set(row.id, thumbnail);
+      if (cache.size > 64) cache.delete(cache.keys().next().value);
+    }
+    try {
+      const url = await thumbnail.result;
+      if (img.isConnected) img.src = url;
+    } catch {
+      if (cache.get(row.id) === thumbnail) cache.delete(row.id);
+    }
+  }
+
+  const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      const row = pending.get(entry.target);
+      if (row && entry.target.isConnected) loadThumbnail(entry.target, row);
+    }
+  }) : null;
+
+  function render() {
+    observer?.disconnect();
+    for (const strip of root.querySelectorAll('[data-itinerary-photos]')) {
+      const rows = rowsFor(strip.dataset.itineraryPhotos);
+      const previous = strips.get(strip);
+      const show = rows.length > 4 ? 3 : rows.length;
+      if (!previous || previous.length !== rows.length ||
+          rows.slice(0,show).some((row,i) => row.id !== previous[i].id || row.photo !== previous[i].photo)) {
+        strip.replaceChildren();
+        strip.hidden = !rows.length;
+        const addButton = (i, label) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.dataset.photoStart = i;
+          button.setAttribute('aria-label', label);
+          strip.append(button);
+          return button;
+        };
+        rows.slice(0,show).forEach((row,i) => {
+          const img = document.createElement('img');
+          img.alt = '';
+          img.decoding = 'async';
+          addButton(i, `查看第 ${i+1} 张参考照片`).append(img);
+          pending.set(img,row);
+        });
+        if (rows.length > 4) addButton(3, `查看其余 ${rows.length-3} 张参考照片`).textContent = '+'+(rows.length-3);
+        strips.set(strip,rows);
+      }
+      for (const img of strip.querySelectorAll('img:not([src])')) {
+        if (observer) observer.observe(img);
+        else loadThumbnail(img,pending.get(img));
+      }
+    }
+  }
+
+  function transform() {
+    const limitX = Math.max(0, (image.offsetWidth*scale-stage.clientWidth)/2);
+    const limitY = Math.max(0, (image.offsetHeight*scale-stage.clientHeight)/2);
+    x = Math.max(-limitX, Math.min(limitX,x));
+    y = Math.max(-limitY, Math.min(limitY,y));
+    image.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
+  }
+
+  function show(i) {
+    index = i;
+    scale = 1;
+    x = y = 0;
+    gesture = null;
+    transform();
+    image.src = photos[i].photo;
+    counter.textContent = `${i+1}/${photos.length}`;
+    prev.disabled = i === 0;
+    next.disabled = i === photos.length-1;
+  }
+
+  function move(step) {
+    const i = index+step;
+    if (photos[i]) show(i);
+  }
+
+  root.addEventListener('click', event => {
+    const button = event.target.closest('[data-photo-start]');
+    if (!button) return;
+    key = button.closest('[data-itinerary-photos]').dataset.itineraryPhotos;
+    photos = rowsFor(key);
+    if (!photos[Number(button.dataset.photoStart)]) return;
+    opener = button;
+    dialog.showModal();
+    show(Number(button.dataset.photoStart));
+  });
+
+  close.onclick = () => dialog.close();
+  prev.onclick = () => move(-1);
+  next.onclick = () => move(1);
+  dialog.addEventListener('close', () => {
+    image.removeAttribute('src');
+    photos = [];
+    const fallback = [...root.querySelectorAll(manageSelector)].find(button =>
+      (button.dataset.photoGuide ?? button.dataset.reference) === key);
+    (opener?.isConnected ? opener : fallback)?.focus({preventScroll:true});
+  });
+  dialog.addEventListener('keydown', event => {
+    if (event.key === 'ArrowLeft') move(-1);
+    if (event.key === 'ArrowRight') move(1);
+  });
+
+  const point = touch => ({x:touch.clientX,y:touch.clientY});
+  const midpoint = (a,b) => ({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+  const distance = (a,b) => Math.hypot(a.x-b.x,a.y-b.y);
+  stage.addEventListener('touchstart', event => {
+    if (event.target.closest('button')) return;
+    const [a,b] = Array.from(event.touches,point);
+    gesture = b ? {pinch:true, start:midpoint(a,b), distance:distance(a,b), scale,x,y}
+      : {start:a, x,y};
+  },{passive:true});
+  stage.addEventListener('touchmove', event => {
+    if (!gesture) return;
+    const [a,b] = Array.from(event.touches,point);
+    if (b && gesture.pinch) {
+      const center = midpoint(a,b), box = stage.getBoundingClientRect();
+      const originX = box.left+box.width/2, originY = box.top+box.height/2;
+      scale = Math.max(1,Math.min(5,gesture.scale*distance(a,b)/Math.max(1,gesture.distance)));
+      const ratio = scale/gesture.scale;
+      x = center.x-originX-(gesture.start.x-originX-gesture.x)*ratio;
+      y = center.y-originY-(gesture.start.y-originY-gesture.y)*ratio;
+    } else if (!gesture.pinch && scale > 1) {
+      x = gesture.x+a.x-gesture.start.x;
+      y = gesture.y+a.y-gesture.start.y;
+    }
+    transform();
+  },{passive:true});
+  stage.addEventListener('touchend', event => {
+    if (event.touches.length) return;
+    if (gesture && !gesture.pinch && scale === 1) {
+      const end = point(event.changedTouches[0]), dx = end.x-gesture.start.x, dy = end.y-gesture.start.y;
+      if (Math.abs(dx)>45 && Math.abs(dx)>Math.abs(dy)*1.3) move(dx<0 ? 1 : -1);
+    }
+    gesture = null;
+  },{passive:true});
+  stage.addEventListener('touchcancel', () => { gesture = null; });
+  return {render};
+}
+
 /* Penguin travel template. Travel facts live only in trip-data.json. */
 (() => {
   'use strict';
@@ -132,8 +313,8 @@
   function disposeMap(){if(mapState){mapState.map.remove();document.removeEventListener('keydown',mapState.escape);mapState=null;}document.body.classList.remove('map-expanded-body');}
   function renderDay(i) {
     disposeMap();activeDay=i;const d=trip.days[i];
-    $('#day-panel').innerHTML=`<article class="card day day-current" style="--day:${esc(d.color||'#7148A1')}"><div class="day-current-head"><span class="date-box"><strong>${d.date.slice(-2)}</strong>${d.date.slice(5,7)}</span><div><span class="tiny">DAY ${i+1} · ${zoned(d.date+'T12:00:00Z','UTC',{weekday:'short'})} · ${esc(d.city)}</span><h3>${esc(d.title)}</h3><small class="muted">夜宿：${esc(d.stay||'待补充')}</small><span class="day-zone">${esc(zoneLabel(d.timezone||trip.timezone,d.date+'T12:00:00Z',d.timezoneLabel))}</span></div></div><div class="day-content"><div class="day-tools"><div class="day-map-toolbar"><button type="button" id="map-toggle" class="day-map-toggle" aria-controls="daily-map-content" aria-expanded="false">🗺️ 当日地图</button>${routeLinks(navigationIds(d))}</div>${navigationNote(navigationIds(d))}<div class="daily-map-panel" id="daily-map-content" hidden><div class="journey-map-stage"><div id="journey-map" class="journey-map-canvas" role="region" aria-label="当日全部地点地图"></div><div class="journey-map-controls"><button type="button" data-map="overview">全览</button><button type="button" data-map="expand" aria-expanded="false">放大</button></div></div><p class="tiny">虚线为游览顺序示意 <span id="map-status" role="status"></span></p><div class="journey-map-stops">${[...new Set(d.routePlaceIds)].map((id,n)=>`<button type="button" data-stop="${esc(id)}"><b>${n+1}</b> ${esc(places.get(id)?.name)}${places.get(id)?.approximate?' · 区域示意':''}</button>`).join('')}</div>${d.mapNote?`<p class="tiny">${esc(d.mapNote)}</p>`:''}</div></div><div class="timeline">${d.events.map(e=>{const p=places.get(e.placeId);return `<div class="entry" data-event="${esc(e.id)}"><time>${eventTime(e,d)}</time><div><div class="entry-heading"><h3>${esc(e.title)}${p?` · ${placeLink(e.placeId,true,e.id)}`:''}${e.status?` <span class="task-badge">${esc(e.status)}</span>`:''}</h3><div class="entry-actions"><button type="button" class="guide-add" data-guide-add="${esc(e.id)}" aria-label="为${esc(e.title)}添加小红书攻略" title="小红书攻略">🍠</button><button type="button" class="reference-button" data-reference="${esc(e.placeId?'place:'+e.placeId:'event:'+e.id)}" data-reference-name="${esc(p?.name||e.title)}" aria-label="${esc(p?.name||e.title)}出片指南" title="出片指南">📸</button></div></div>${hasIntro(p)?`<p id="intro-${esc(e.id)}" class="place-intro" hidden>${esc(p.intro)}</p>`:''}${e.note?`<p>${esc(e.note)}</p>`:''}<div class="guide-links" data-guide-slot="${esc(e.id)}"></div></div></div>`;}).join('')}</div></div></article>`;
-    document.querySelectorAll('.day-tab').forEach((b,n)=>{b.setAttribute('aria-selected',String(n===i));b.tabIndex=n===i?0:-1;});renderGuides();
+    $('#day-panel').innerHTML=`<article class="card day day-current" style="--day:${esc(d.color||'#7148A1')}"><div class="day-current-head"><span class="date-box"><strong>${d.date.slice(-2)}</strong>${d.date.slice(5,7)}</span><div><span class="tiny">DAY ${i+1} · ${zoned(d.date+'T12:00:00Z','UTC',{weekday:'short'})} · ${esc(d.city)}</span><h3>${esc(d.title)}</h3><small class="muted">夜宿：${esc(d.stay||'待补充')}</small><span class="day-zone">${esc(zoneLabel(d.timezone||trip.timezone,d.date+'T12:00:00Z',d.timezoneLabel))}</span></div></div><div class="day-content"><div class="day-tools"><div class="day-map-toolbar"><button type="button" id="map-toggle" class="day-map-toggle" aria-controls="daily-map-content" aria-expanded="false">🗺️ 当日地图</button>${routeLinks(navigationIds(d))}</div>${navigationNote(navigationIds(d))}<div class="daily-map-panel" id="daily-map-content" hidden><div class="journey-map-stage"><div id="journey-map" class="journey-map-canvas" role="region" aria-label="当日全部地点地图"></div><div class="journey-map-controls"><button type="button" data-map="overview">全览</button><button type="button" data-map="expand" aria-expanded="false">放大</button></div></div><p class="tiny">虚线为游览顺序示意 <span id="map-status" role="status"></span></p><div class="journey-map-stops">${[...new Set(d.routePlaceIds)].map((id,n)=>`<button type="button" data-stop="${esc(id)}"><b>${n+1}</b> ${esc(places.get(id)?.name)}${places.get(id)?.approximate?' · 区域示意':''}</button>`).join('')}</div>${d.mapNote?`<p class="tiny">${esc(d.mapNote)}</p>`:''}</div></div><div class="timeline">${d.events.map(e=>{const p=places.get(e.placeId),photoKey=e.placeId?'place:'+e.placeId:'event:'+e.id;return `<div class="entry" data-event="${esc(e.id)}"><time>${eventTime(e,d)}</time><div><div class="entry-heading"><h3>${esc(e.title)}${p?` · ${placeLink(e.placeId,true,e.id)}`:''}${e.status?` <span class="task-badge">${esc(e.status)}</span>`:''}</h3><div class="entry-actions"><button type="button" class="guide-add" data-guide-add="${esc(e.id)}" aria-label="为${esc(e.title)}添加小红书攻略" title="小红书攻略">${itineraryPhotoIcons.book}<span>小红书</span></button><button type="button" class="reference-button" data-reference="${esc(photoKey)}" data-reference-name="${esc(p?.name||e.title)}" aria-label="${esc(p?.name||e.title)}出片指南" title="照片">${itineraryPhotoIcons.camera}<span>照片</span></button></div></div>${hasIntro(p)?`<p id="intro-${esc(e.id)}" class="place-intro" hidden>${esc(p.intro)}</p>`:''}${e.note?`<p>${esc(e.note)}</p>`:''}<div class="itinerary-photo-strip" data-itinerary-photos="${esc(photoKey)}" hidden></div><div class="guide-links" data-guide-slot="${esc(e.id)}"></div></div></div>`;}).join('')}</div></div></article>`;
+    document.querySelectorAll('.day-tab').forEach((b,n)=>{b.setAttribute('aria-selected',String(n===i));b.tabIndex=n===i?0:-1;});renderGuides(); referenceGallery.render();
     $('#map-toggle').onclick=e=>{const open=$('#daily-map-content').hidden;$('#daily-map-content').hidden=!open;e.currentTarget.setAttribute('aria-expanded',String(open));if(open)openMap(d);};
   }
   function renderDays(){
@@ -203,18 +384,27 @@
   function renderTodos(){const tasks=[...trip.todos].sort((a,b)=>a.deadline&&b.deadline?Date.parse(a.deadline)-Date.parse(b.deadline):a.deadline?-1:b.deadline?1:0);$('#todo-list').innerHTML=tasks.length?tasks.map(t=>`<li class="task"><time>${esc(t.timingLabel||'时间待确认')}</time><div><strong>${esc(t.title)}</strong><p>${esc(t.description||'')}</p>${t.deadline?`<button type="button" class="calendar-link" data-calendar="${esc(t.id)}">加入日历</button>`:''}</div></li>`).join(''):'<li class="tiny">暂无出发前提醒，AI 会随行程更新。</li>';}
   function downloadCalendar(id){const t=trip.todos.find(t=>t.id===id);if(!t?.deadline)return;const start=new Date(Date.parse(t.deadline)-(t.calendarLeadHours??24)*3600000),f=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'');const q=s=>String(s||'').replace(/[\\,;]/g,c=>'\\'+c).replace(/\n/g,'\\n');const content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Penguin Travel//ZH','BEGIN:VEVENT','UID:'+q(trip.id+'-'+t.id)+'@penguin.local','DTSTAMP:'+f(new Date()),'DTSTART:'+f(start),'DTEND:'+f(new Date(+start+1800000)),'SUMMARY:'+q(t.title),'DESCRIPTION:'+q(t.description)+'\\n截止：'+q(t.deadline),'BEGIN:VALARM','TRIGGER:-PT0M','ACTION:DISPLAY','DESCRIPTION:'+q(t.title),'END:VALARM','END:VEVENT','END:VCALENDAR'].join('\r\n');const url=URL.createObjectURL(new Blob([content],{type:'text/calendar;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='旅行提醒.ics';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   let referenceKey='',referenceIndex=0,referenceBusy=false;
-  function referenceRows(){return Object.values(state.photoGuides||{}).filter(r=>r.placeKey===referenceKey&&!r.removed&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.photo||'')).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))||a.id.localeCompare(b.id));}
-  function renderReferences(){const rows=referenceRows();referenceIndex=Math.min(referenceIndex,Math.max(0,rows.length-1));const row=rows[referenceIndex];$('#reference-image').hidden=!row;$('#reference-image').src=row?.photo||'';$('#reference-empty').hidden=!!row;$('#reference-count').textContent=row?`${referenceIndex+1} / ${rows.length}`:'0 张';$('#reference-prev').disabled=referenceBusy||referenceIndex===0;$('#reference-next').disabled=referenceBusy||referenceIndex>=rows.length-1;$('#reference-remove').hidden=!row;for(const id of ['reference-add','reference-remove','reference-close'])$('#'+id).disabled=referenceBusy;}
+  function referenceRows(key=referenceKey){return Object.values(state.photoGuides||{}).filter(r=>r.placeKey===key&&!r.removed&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.photo||'')).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt))||a.id.localeCompare(b.id));}
+  const referenceGallery=createItineraryPhotoGallery($('#day-list'),referenceRows,'[data-reference]');
+  function renderReferences(){referenceGallery.render();const rows=referenceRows();referenceIndex=Math.min(referenceIndex,Math.max(0,rows.length-1));const row=rows[referenceIndex];$('#reference-image').hidden=!row;$('#reference-image').src=row?.photo||'';$('#reference-empty').hidden=!!row;$('#reference-count').textContent=row?`${referenceIndex+1} / ${rows.length}`:'0 张';$('#reference-prev').disabled=referenceBusy||referenceIndex===0;$('#reference-next').disabled=referenceBusy||referenceIndex>=rows.length-1;$('#reference-remove').hidden=!row;const replace=$('#reference-replace');replace.hidden=!row;
+    for(const id of ['reference-add','reference-replace','reference-remove','reference-close'])$('#'+id).disabled=referenceBusy;}
   async function referenceImage(file){if(!file.type.startsWith('image/')||file.size>20*1024*1024)throw Error('请选择20 MB以内的图片');const url=URL.createObjectURL(file),img=new Image();try{img.src=url;await img.decode();let edge=Math.min(1400,Math.max(img.naturalWidth,img.naturalHeight));for(let i=0;i<10;i++){const scale=edge/Math.max(img.naturalWidth,img.naturalHeight),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);const value=c.toDataURL('image/jpeg',.82);if(value.length<=220000)return value;edge*=.84;}throw Error('图片压缩失败，请换一张');}finally{URL.revokeObjectURL(url);}}
   function bindReferences(){
     document.body.insertAdjacentHTML('beforeend',`<dialog id="reference-dialog" class="reference-dialog" aria-labelledby="reference-title"><div class="reference-head"><strong id="reference-title">出片指南</strong><button type="button" id="reference-close" aria-label="关闭">×</button></div><div class="reference-stage" id="reference-stage"><img id="reference-image" alt="拍照打卡参考图" hidden><p id="reference-empty">还没有参考图，添加你喜欢的姿势或构图吧。</p></div><div class="reference-controls"><button type="button" id="reference-prev" aria-label="上一张">‹</button><span id="reference-count"></span><button type="button" id="reference-next" aria-label="下一张">›</button></div><div class="reference-controls"><button type="button" id="reference-add">添加参考图</button><button type="button" id="reference-remove">删除此图</button><input type="file" id="reference-files" accept="image/*" multiple hidden></div><p class="tiny" id="reference-status" role="status"></p></dialog>`);
+
+    const replace=document.createElement('button');
+    replace.type='button';
+    replace.id='reference-replace';
+    replace.textContent='更换此图';
+    $('#reference-remove').before(replace);
+    replace.onclick=()=>{const input=$('#reference-files');input.dataset.replaceId=referenceRows()[referenceIndex].id;input.multiple=false;input.click();};
     $('#day-list').addEventListener('click',e=>{const b=e.target.closest('[data-reference]');if(!b)return;referenceKey=b.dataset.reference;referenceIndex=0;$('#reference-title').textContent=b.dataset.referenceName+' · 出片指南';$('#reference-status').textContent='';renderReferences();$('#reference-dialog').showModal();});
     $('#reference-close').onclick=()=>$('#reference-dialog').close();$('#reference-dialog').addEventListener('cancel',e=>{if(referenceBusy)e.preventDefault();});
     const move=step=>{if(referenceBusy)return;referenceIndex=Math.max(0,Math.min(referenceRows().length-1,referenceIndex+step));renderReferences();};
     $('#reference-prev').onclick=()=>move(-1);$('#reference-next').onclick=()=>move(1);$('#reference-dialog').addEventListener('keydown',e=>{if(e.key==='ArrowLeft')move(-1);if(e.key==='ArrowRight')move(1);});
     let swipe;$('#reference-stage').addEventListener('touchstart',e=>{swipe=[e.touches[0].clientX,e.touches[0].clientY];},{passive:true});$('#reference-stage').addEventListener('touchend',e=>{if(!swipe)return;const dx=e.changedTouches[0].clientX-swipe[0],dy=e.changedTouches[0].clientY-swipe[1];swipe=null;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.3)move(dx<0?1:-1);},{passive:true});
-    $('#reference-add').onclick=()=>$('#reference-files').click();
-    $('#reference-files').onchange=async e=>{const files=[...e.target.files];if(referenceBusy||!files.length)return;referenceBusy=true;renderReferences();let saved=0;try{for(const file of files){$('#reference-status').textContent=`正在保存 ${saved+1} / ${files.length}…`;const photo=await referenceImage(file),next=clone(state),id=uid('reference');next.photoGuides||={};next.photoGuides[id]={id,placeKey:referenceKey,photo,createdAt:new Date().toISOString(),removed:false};if(!await persist(next))throw Error('保存失败，请检查存储空间或网络后重试');saved++;}e.target.value='';$('#reference-status').textContent=`已保存 ${saved} 张参考图。`;}catch(error){$('#reference-status').textContent=`${saved?'已保存 '+saved+' 张；':''}${error.message}。原图仍保留，请重新选择未保存的图片重试。`;}finally{referenceBusy=false;renderReferences();}};
+    $('#reference-add').onclick=()=>{const input=$('#reference-files');delete input.dataset.replaceId;input.multiple=true;input.click();};
+    $('#reference-files').onchange=async e=>{const files=[...e.target.files], replaceId=e.target.dataset.replaceId; e.target.value='';if(referenceBusy||!files.length)return;referenceBusy=true;renderReferences();let saved=0;try{for(const file of files){$('#reference-status').textContent=`正在保存 ${saved+1} / ${files.length}…`;const photo=await referenceImage(file),next=clone(state),id=replaceId||uid('reference');next.photoGuides||={};next.photoGuides[id]={id,placeKey:referenceKey,createdAt:new Date().toISOString(),removed:false,...next.photoGuides[id],photo,updatedAt:new Date().toISOString()};if(!await persist(next))throw Error('保存失败，请检查存储空间或网络后重试');saved++;}e.target.value='';$('#reference-status').textContent=`已保存 ${saved} 张参考图。`;}catch(error){$('#reference-status').textContent=`${saved?'已保存 '+saved+' 张；':''}${error.message}。原图仍保留，请重新选择未保存的图片重试。`;}finally{referenceBusy=false;renderReferences();}};
     $('#reference-remove').onclick=async()=>{const row=referenceRows()[referenceIndex];if(referenceBusy||!row||!confirm('删除这张参考图？'))return;referenceBusy=true;renderReferences();const next=clone(state);next.photoGuides[row.id]={...row,removed:true,photo:'',updatedAt:new Date().toISOString()};if(await persist(next))$('#reference-status').textContent='已删除。';else $('#reference-status').textContent='删除失败，原图仍保留，请重试。';referenceBusy=false;renderReferences();};
   }
 
